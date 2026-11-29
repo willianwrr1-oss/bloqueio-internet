@@ -24,6 +24,7 @@ import com.willian.netbloq.data.FirewallMode
 import com.willian.netbloq.data.NetType
 import com.willian.netbloq.data.Prefs
 import com.willian.netbloq.data.TunnelScope
+import com.willian.netbloq.wg.TunnelHolder
 import com.willian.netbloq.wg.TunnelState
 import com.willian.netbloq.wg.TunnelStatus
 import com.willian.netbloq.wg.WgConfig
@@ -284,10 +285,12 @@ class FirewallService : VpnService() {
         )
         wg = t
         wgCfgText = text
+        TunnelHolder.current = t
         t.start()
     }
 
     private fun stopWg() {
+        TunnelHolder.current = null
         wg?.stop()
         wg = null
         wgCfgText = null

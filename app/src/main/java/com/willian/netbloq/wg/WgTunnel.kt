@@ -34,6 +34,14 @@ object TunnelStatus {
     }
 }
 
+/** Acesso ao túnel em execução (usado pela tela para o teste de conexão). */
+object TunnelHolder {
+    @Volatile
+    var current: WgTunnel? = null
+}
+
+class ProbeResult(val ok: Boolean, val ms: Long, val detail: String)
+
 /**
  * Cliente WireGuard em espaço de usuário (somente o papel de iniciador).
  *
@@ -59,6 +67,12 @@ class WgTunnel(
         private const val REJECT_AFTER_MS = 180_000L
         private const val REKEY_TIMEOUT_MS = 5_000L
         private const val QUEUE_MAX = 32
+    }
+
+    private class Probe(val dstIp: ByteArray, val srcPort: Int, val id: Int) {
+        val latch = java.util.concurrent.CountDownLatch(1)
+        @Volatile var ok = false
+        @Volatile var detail = ""
     }
 
     private class Handshake(val chain: ByteArray, val hash: ByteArray, val ePriv: ByteArray, val localIdx: Int)
@@ -124,6 +138,9 @@ class WgTunnel(
     private var lastSend = 0L
     private var lastInitAt = 0L
     private var lastTs = 0L
+
+    @Volatile
+    private var probe: Probe? = null
 
     private val txBytes = AtomicLong()
     private val rxBytes = AtomicLong()
@@ -397,6 +414,8 @@ class WgTunnel(
         if (plain.isEmpty()) return // keepalive
         val ipLen = ipPacketLength(plain)
         if (ipLen <= 0 || ipLen > plain.size) return
+        val pr = probe
+        if (pr != null && matchProbe(plain, ipLen, pr)) return
         toTun(plain, 0, ipLen)
     }
 
@@ -442,6 +461,141 @@ class WgTunnel(
         } catch (e: Exception) {
             // Rede indisponível no momento: o handshake tenta de novo.
         }
+    }
+
+    // ------------------------------------------------------------------ teste de conexão
+
+    /**
+     * Envia uma consulta DNS (tipo A) PELO TÚNEL, direto no protocolo, e espera a resposta.
+     * Prova que o handshake, a cifra nos dois sentidos e o roteamento do servidor funcionam.
+     * Bloqueante: chame fora da thread principal.
+     */
+    fun dnsProbe(server: String, name: String, timeoutMs: Long = 4000): ProbeResult {
+        val s = synchronized(lock) { current }
+            ?: return ProbeResult(false, 0, "túnel sem sessão (a troca de chaves ainda não terminou)")
+        val srcCidr = cfg.addresses.firstOrNull { !it.isV6 }
+            ?: return ProbeResult(false, 0, "a configuração não tem endereço IPv4")
+        val dst = try {
+            InetAddress.getByName(server).address
+        } catch (e: Exception) {
+            return ProbeResult(false, 0, "endereço de DNS inválido")
+        }
+        if (dst.size != 4) return ProbeResult(false, 0, "o teste só usa DNS IPv4")
+        val src = InetAddress.getByName(srcCidr.address).address
+        val port = 40000 + rnd.nextInt(20000)
+        val id = rnd.nextInt(65536)
+        val pkt = buildDnsQuery(src, dst, port, id, name)
+        val p = Probe(dst, port, id)
+        probe = p
+        val t0 = SystemClock.elapsedRealtime()
+        sendTransport(s, pkt, pkt.size)
+        val got = try {
+            p.latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (e: InterruptedException) {
+            false
+        }
+        probe = null
+        val ms = SystemClock.elapsedRealtime() - t0
+        return if (!got) ProbeResult(false, ms, "sem resposta em ${timeoutMs / 1000} s")
+        else ProbeResult(p.ok, ms, p.detail)
+    }
+
+    private fun buildDnsQuery(src: ByteArray, dst: ByteArray, srcPort: Int, id: Int, name: String): ByteArray {
+        val q = java.io.ByteArrayOutputStream()
+        q.write(id shr 8); q.write(id and 0xFF)
+        q.write(0x01); q.write(0x00) // recursão desejada
+        q.write(0); q.write(1) // uma pergunta
+        for (i in 0 until 6) q.write(0)
+        for (label in name.split('.')) {
+            val b = label.toByteArray(Charsets.US_ASCII)
+            q.write(b.size)
+            q.write(b)
+        }
+        q.write(0)
+        q.write(0); q.write(1) // tipo A
+        q.write(0); q.write(1) // classe IN
+        val dns = q.toByteArray()
+        val udpLen = 8 + dns.size
+        val total = 20 + udpLen
+        val p = ByteArray(total)
+        p[0] = 0x45
+        p[2] = (total shr 8).toByte(); p[3] = total.toByte()
+        val ipId = rnd.nextInt(65536)
+        p[4] = (ipId shr 8).toByte(); p[5] = ipId.toByte()
+        p[6] = 0x40 // não fragmentar
+        p[8] = 64
+        p[9] = 17 // UDP
+        System.arraycopy(src, 0, p, 12, 4)
+        System.arraycopy(dst, 0, p, 16, 4)
+        val ck = ipChecksum(p, 20)
+        p[10] = (ck shr 8).toByte(); p[11] = ck.toByte()
+        p[20] = (srcPort shr 8).toByte(); p[21] = srcPort.toByte()
+        p[22] = 0; p[23] = 53
+        p[24] = (udpLen shr 8).toByte(); p[25] = udpLen.toByte()
+        System.arraycopy(dns, 0, p, 28, dns.size)
+        return p
+    }
+
+    private fun ipChecksum(p: ByteArray, len: Int): Int {
+        var sum = 0
+        var i = 0
+        while (i < len) {
+            sum += ((p[i].toInt() and 0xFF) shl 8) or (p[i + 1].toInt() and 0xFF)
+            i += 2
+        }
+        while ((sum shr 16) != 0) sum = (sum and 0xFFFF) + (sum shr 16)
+        return sum.inv() and 0xFFFF
+    }
+
+    private fun u16(p: ByteArray, o: Int): Int = ((p[o].toInt() and 0xFF) shl 8) or (p[o + 1].toInt() and 0xFF)
+
+    private fun skipName(p: ByteArray, start: Int, len: Int): Int {
+        var pos = start
+        while (pos < len) {
+            val b = p[pos].toInt() and 0xFF
+            if (b == 0) return pos + 1
+            if ((b and 0xC0) == 0xC0) return pos + 2
+            pos += b + 1
+        }
+        return len
+    }
+
+    /** Se o pacote decifrado é a resposta da sonda, registra o resultado e o retém (não vai ao app). */
+    private fun matchProbe(p: ByteArray, len: Int, pr: Probe): Boolean {
+        if (len < 28 || ((p[0].toInt() shr 4) and 0xF) != 4) return false
+        val ihl = (p[0].toInt() and 0xF) * 4
+        if (p[9].toInt() != 17 || len < ihl + 8 + 12) return false
+        for (i in 0 until 4) if (p[12 + i] != pr.dstIp[i]) return false
+        if (u16(p, ihl + 2) != pr.srcPort) return false
+        val d = ihl + 8
+        if (u16(p, d) != pr.id) return false
+        val rcode = p[d + 3].toInt() and 0xF
+        val qd = u16(p, d + 4)
+        val an = u16(p, d + 6)
+        var pos = d + 12
+        for (i in 0 until qd) {
+            pos = skipName(p, pos, len) + 4
+        }
+        var ip: String? = null
+        for (i in 0 until an) {
+            pos = skipName(p, pos, len)
+            if (pos + 10 > len) break
+            val type = u16(p, pos)
+            val rdlen = u16(p, pos + 8)
+            if (type == 1 && rdlen == 4 && pos + 14 <= len) {
+                ip = (0 until 4).joinToString(".") { (p[pos + 10 + it].toInt() and 0xFF).toString() }
+                break
+            }
+            pos += 10 + rdlen
+        }
+        pr.ok = rcode == 0 && ip != null
+        pr.detail = when {
+            ip != null -> ip
+            rcode != 0 -> "o servidor respondeu com erro (código $rcode)"
+            else -> "resposta sem endereço"
+        }
+        pr.latch.countDown()
+        return true
     }
 
     // ------------------------------------------------------------------ utilitários

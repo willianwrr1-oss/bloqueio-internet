@@ -22,6 +22,7 @@ Aplicativo Android que corta o acesso à internet de apps específicos e, ao mes
 | Visual | Claro, noturno ou do sistema; cores do papel de parede (Android 12+) |
 | Túnel criptografado | Importa um `.conf` do WireGuard e cifra a internet de **todos os apps** ou **só dos escolhidos** (cadeado na lista) |
 | Bloquear + criptografar | Os dois juntos na mesma VPN: apps bloqueados são descartados, os demais vão cifrados. Se o túnel cair, nada sai sem criptografia |
+| Teste do túnel | Botão **Testar túnel**: consulta DNS pelo túnel e mostra o IP de saída visto de fora |
 | Chave protegida | A chave privada do túnel fica cifrada (AES-256-GCM) no Keystore do Android |
 | Privacidade | Com o túnel desligado nada sai do celular. Com ele ligado, o único destino é o servidor que você configurou |
 

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +32,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,10 +43,14 @@ import androidx.compose.ui.unit.dp
 import com.willian.netbloq.data.Prefs
 import com.willian.netbloq.data.TunnelScope
 import com.willian.netbloq.vpn.Status
+import com.willian.netbloq.wg.TunnelHolder
 import com.willian.netbloq.wg.TunnelState
 import com.willian.netbloq.wg.TunnelStatus
 import com.willian.netbloq.wg.WgConfig
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -74,6 +80,9 @@ fun TunnelScreen() {
     var showPaste by remember { mutableStateOf(false) }
     var pasteText by remember { mutableStateOf("") }
     var confirmRemove by remember { mutableStateOf(false) }
+    var testing by remember { mutableStateOf(false) }
+    var results by remember { mutableStateOf<List<Pair<Boolean, String>>>(emptyList()) }
+    val uiScope = rememberCoroutineScope()
 
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -150,6 +159,37 @@ fun TunnelScreen() {
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                    if (state == TunnelState.UP) {
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            enabled = !testing,
+                            onClick = {
+                                testing = true
+                                results = emptyList()
+                                val dnsList = cfg?.dns ?: emptyList()
+                                uiScope.launch {
+                                    results = runTunnelTests(dnsList)
+                                    testing = false
+                                }
+                            }
+                        ) { Text(if (testing) "Testando…" else "Testar túnel") }
+                        for ((ok, line) in results) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                (if (ok) "✓ " else "✗ ") + line,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                            )
+                        }
+                        if (results.isNotEmpty()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "Para conferir o IP de saída, abra um site do tipo \"qual é o meu IP\" com o túnel ligado e depois desligado: os dois precisam ser diferentes.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                     if (state != TunnelState.UP) {
                         Spacer(Modifier.height(4.dp))
@@ -283,6 +323,26 @@ fun TunnelScreen() {
         )
     }
 }
+
+/** Duas consultas DNS feitas direto pelo túnel: ao DNS da configuração e ao OpenDNS (revela o IP de saída). */
+private suspend fun runTunnelTests(dnsList: List<String>): List<Pair<Boolean, String>> =
+    withContext(Dispatchers.IO) {
+        val t = TunnelHolder.current
+            ?: return@withContext listOf(false to "O túnel não está em execução. Ligue o bloqueio na tela Início.")
+        val out = ArrayList<Pair<Boolean, String>>()
+        val dns = dnsList.firstOrNull { !it.contains(':') } ?: "1.1.1.1"
+        val r1 = t.dnsProbe(dns, "example.com")
+        out.add(
+            r1.ok to (if (r1.ok) "DNS do túnel ($dns): example.com → ${r1.detail} (${r1.ms} ms)"
+            else "DNS do túnel ($dns): ${r1.detail}")
+        )
+        val r2 = t.dnsProbe("208.67.222.222", "myip.opendns.com")
+        out.add(
+            r2.ok to (if (r2.ok) "Saída para a internet: seu IP visto de fora é ${r2.detail} (${r2.ms} ms)"
+            else "Saída para a internet: ${r2.detail}")
+        )
+        out
+    }
 
 private fun saveConfig(ctx: Context, text: String) {
     try {

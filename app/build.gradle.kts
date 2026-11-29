@@ -21,7 +21,7 @@ android {
         minSdk = 29
         targetSdk = 34
         versionCode = maxOf(1, (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt())
-        versionName = "1.0.0"
+        versionName = "1.1.1"
         buildConfigField("String", "BUILD_DATE", "\"$buildDate\"")
     }
 
