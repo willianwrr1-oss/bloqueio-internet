@@ -13,6 +13,9 @@ enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
 enum class NetType { WIFI, MOBILE, NONE }
 
+/** Quais apps passam pelo túnel criptografado. */
+enum class TunnelScope { ALL, SELECTED }
+
 /**
  * Marcação de um app, separada por tipo de rede.
  * No modo "bloquear marcados", true = bloqueado nessa rede.

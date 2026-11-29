@@ -1,10 +1,11 @@
 # NetBloq Pro
 
-Aplicativo Android que corta o acesso à internet de apps específicos, sem root.
+Aplicativo Android que corta o acesso à internet de apps específicos e, ao mesmo tempo, pode criptografar todo o resto por um túnel WireGuard. Sem root.
 
 - **Pacote:** `com.willian.netbloq`
 - **Compatibilidade:** Android 10 ou superior (minSdk 29, targetSdk 34)
 - **Linguagem:** Kotlin + Jetpack Compose (Material 3), tema claro e noturno
+- **Criptografia:** WireGuard em espaço de usuário (BLAKE2s, ChaCha20-Poly1305, X25519) sobre o BouncyCastle
 - **Desenvolvedor:** Willian R Rocha
 
 ## O que o app faz
@@ -19,14 +20,26 @@ Aplicativo Android que corta o acesso à internet de apps específicos, sem root
 | Ligar com o celular | Religa sozinho depois de reiniciar |
 | Backup | Exporta e importa a configuração em arquivo `.json` |
 | Visual | Claro, noturno ou do sistema; cores do papel de parede (Android 12+) |
-| Privacidade | O app **não tem permissão de internet**. Tudo acontece dentro do aparelho |
+| Túnel criptografado | Importa um `.conf` do WireGuard e cifra a internet de **todos os apps** ou **só dos escolhidos** (cadeado na lista) |
+| Bloquear + criptografar | Os dois juntos na mesma VPN: apps bloqueados são descartados, os demais vão cifrados. Se o túnel cair, nada sai sem criptografia |
+| Chave protegida | A chave privada do túnel fica cifrada (AES-256-GCM) no Keystore do Android |
+| Privacidade | Com o túnel desligado nada sai do celular. Com ele ligado, o único destino é o servidor que você configurou |
 
-## Como funciona
+## Como funciona (bloqueio)
 
 O Android permite criar uma VPN local. O NetBloq cria uma, mas só roteia para ela os apps bloqueados
 (`addAllowedApplication`). Todo pacote que esses apps tentam enviar chega à interface virtual e é descartado.
 Os demais apps nem passam pela VPN, então não sofrem nenhum efeito. As rotas cobrem IPv4 e IPv6 para não
 deixar brecha.
+
+## Como funciona (túnel)
+
+O NetBloq lê os pacotes da interface virtual. Para cada um ele descobre qual app o gerou
+(`getConnectionOwnerUid`): se o app está bloqueado, o pacote é descartado; senão, é cifrado e enviado ao servidor
+WireGuard por UDP. As respostas voltam, são decifradas e entregues ao app. O handshake (Noise IKpsk2), a troca de
+chaves a cada 2 minutos, o keepalive e a janela anti-repetição seguem a especificação do WireGuard.
+Os algoritmos vêm do BouncyCastle; o app só monta o protocolo. Para conseguir um servidor, veja
+[`SERVIDOR-WIREGUARD.md`](SERVIDOR-WIREGUARD.md).
 
 ## Como gerar o APK (só pelo site do GitHub)
 
@@ -59,7 +72,13 @@ os apps marcados continuam sem internet.
 
 ## Limitações
 
-- O Android só admite **uma VPN ativa por vez**. Com outra VPN ligada, o NetBloq é desligado (e o inverso).
+- **O túnel foi escrito sem teste contra um servidor real.** A lógica do handshake foi conferida contra um servidor
+  de referência escrito em Python direto da especificação, mas a primeira conexão de verdade é o teste. Se não
+  conectar, a aba Túnel mostra o motivo; me envie a mensagem.
+- Não há papel de respondedor (o app sempre inicia), nem cookie reply (servidor sob ataque), nem vários peers.
+- A criptografia em Kotlin puro serve para streaming e navegação; não espere a velocidade do cliente oficial.
+- A permissão de internet do app existe só para falar com o servidor do túnel.
+- O Android só admite **uma VPN ativa por vez**; por isso o bloqueio e o túnel moram no mesmo serviço. Com outra VPN ligada, o NetBloq é desligado (e o inverso).
 - O bloqueio vale para toda a rede do app, inclusive a rede local (impressora, Chromecast).
 - Um app bloqueado vai tentar de novo várias vezes; isso aparece como "tentativas barradas" e não gasta dados.
 - Fabricantes com economia de bateria agressiva podem encerrar o serviço; libere o app em *Ajustes > Bateria*.
@@ -72,5 +91,6 @@ app/src/main/java/com/willian/netbloq/
   App.kt, MainActivity.kt
   data/   Models, Prefs (configurações), AppRepository (lista de apps e ícones)
   vpn/    FirewallService (VPN), NetTracker (Wi-Fi/dados), BootReceiver, FirewallTile, Firewall
-  ui/     Theme, Common, HomeScreen, AppsScreen, SettingsScreen
+  wg/     WgConfig (.conf), WgCrypto (primitivas), WgTunnel (protocolo WireGuard)
+  ui/     Theme, Common, HomeScreen, AppsScreen, TunnelScreen, SettingsScreen
 ```

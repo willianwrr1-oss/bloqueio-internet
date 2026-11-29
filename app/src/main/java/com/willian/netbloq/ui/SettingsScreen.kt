@@ -205,8 +205,9 @@ fun SettingsScreen() {
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                "O bloqueio acontece só no aparelho, por uma VPN local: nenhum dado seu sai do celular e o app nem tem permissão de internet. " +
-                    "Quando um app bloqueado tenta se conectar, o pacote é descartado.",
+                "O bloqueio acontece só no aparelho, por uma VPN local: quando um app bloqueado tenta se conectar, o pacote é descartado. " +
+                    "A permissão de internet existe apenas para o túnel opcional: com ele desligado, nada sai do celular. " +
+                    "Com ele ligado, o único destino é o servidor WireGuard que você configurou, e tudo vai cifrado.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

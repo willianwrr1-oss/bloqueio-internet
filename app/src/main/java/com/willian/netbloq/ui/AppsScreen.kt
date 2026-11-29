@@ -18,6 +18,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SignalCellularAlt
@@ -56,6 +58,7 @@ import com.willian.netbloq.data.AppRepository
 import com.willian.netbloq.data.AppRule
 import com.willian.netbloq.data.FirewallMode
 import com.willian.netbloq.data.Prefs
+import com.willian.netbloq.data.TunnelScope
 import kotlinx.coroutines.launch
 
 private enum class Filter { ALL, MARKED, FREE }
@@ -67,6 +70,10 @@ fun AppsScreen() {
     val rules by Prefs.rules.collectAsState()
     val mode by Prefs.mode.collectAsState()
     val showSystem by Prefs.showSystem.collectAsState()
+    val tunnelOn by Prefs.tunnelEnabled.collectAsState()
+    val tunnelScope by Prefs.tunnelScope.collectAsState()
+    val tunnelApps by Prefs.tunnelApps.collectAsState()
+    val showLock = tunnelOn && tunnelScope == TunnelScope.SELECTED
 
     var apps by remember { mutableStateOf<List<AppEntry>?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -217,6 +224,9 @@ fun AppsScreen() {
                         app = app,
                         rule = rule,
                         allowMode = allowMode,
+                        showLock = showLock,
+                        inTunnel = app.pkg in tunnelApps,
+                        onLock = { Prefs.toggleTunnelApp(app.pkg) },
                         onBoth = { Prefs.setRule(app.pkg, if (rule.any) AppRule(false, false) else AppRule(true, true)) },
                         onWifi = { Prefs.setRule(app.pkg, rule.copy(wifi = !rule.wifi)) },
                         onMobile = { Prefs.setRule(app.pkg, rule.copy(mobile = !rule.mobile)) }
@@ -232,6 +242,9 @@ private fun AppRow(
     app: AppEntry,
     rule: AppRule,
     allowMode: Boolean,
+    showLock: Boolean,
+    inTunnel: Boolean,
+    onLock: () -> Unit,
     onBoth: () -> Unit,
     onWifi: () -> Unit,
     onMobile: () -> Unit
@@ -277,6 +290,15 @@ private fun AppRow(
                     color = statusColor,
                     maxLines = 1
                 )
+            }
+            if (showLock) {
+                IconButton(onClick = onLock) {
+                    Icon(
+                        imageVector = if (inTunnel) Icons.Filled.Lock else Icons.Filled.LockOpen,
+                        contentDescription = if (inTunnel) "Passa pelo túnel" else "Fora do túnel",
+                        tint = if (inTunnel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                    )
+                }
             }
             NetToggle(offWifi, Icons.Filled.WifiOff, Icons.Filled.Wifi, "Wi-Fi", onWifi)
             NetToggle(offMobile, Icons.Filled.SignalCellularOff, Icons.Filled.SignalCellularAlt, "Dados móveis", onMobile)

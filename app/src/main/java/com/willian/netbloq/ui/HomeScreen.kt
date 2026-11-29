@@ -41,6 +41,8 @@ import com.willian.netbloq.data.NetType
 import com.willian.netbloq.data.Prefs
 import com.willian.netbloq.vpn.NetTracker
 import com.willian.netbloq.vpn.Status
+import com.willian.netbloq.wg.TunnelState
+import com.willian.netbloq.wg.TunnelStatus
 
 private fun isMarked(r: AppRule, net: NetType): Boolean = when (net) {
     NetType.WIFI -> r.wifi
@@ -57,6 +59,8 @@ fun HomeScreen(onToggle: () -> Unit, onOpenApps: () -> Unit) {
     val net by NetTracker.type.collectAsState()
     val total by Prefs.totalBlocked.collectAsState()
     val perApp by Prefs.perApp.collectAsState()
+    val tunnelOn by Prefs.tunnelEnabled.collectAsState()
+    val tunnelState by TunnelStatus.state.collectAsState()
 
     val markedNow = rules.values.count { isMarked(it, net) }
     val allowMode = mode == FirewallMode.ALLOW_SELECTED
@@ -124,6 +128,19 @@ fun HomeScreen(onToggle: () -> Unit, onOpenApps: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
+                if (tunnelOn && running) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        when (tunnelState) {
+                            TunnelState.UP -> "Internet cifrada pelo túnel"
+                            TunnelState.CONNECTING -> "Conectando o túnel…"
+                            TunnelState.OFF -> "Túnel desligado"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (tunnelState == TunnelState.UP) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.tertiary
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
             }
         }

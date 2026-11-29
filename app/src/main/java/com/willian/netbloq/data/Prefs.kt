@@ -22,6 +22,12 @@ object Prefs {
     /** O usuário deixou o bloqueio ligado (usado para religar após reiniciar o celular). */
     val wanted = MutableStateFlow(false)
 
+    // Túnel criptografado (WireGuard)
+    val tunnelEnabled = MutableStateFlow(false)
+    val tunnelConfig = MutableStateFlow<String?>(null)
+    val tunnelScope = MutableStateFlow(TunnelScope.ALL)
+    val tunnelApps = MutableStateFlow<Set<String>>(emptySet())
+
     val totalBlocked = MutableStateFlow(0L)
     val perApp = MutableStateFlow<Map<String, Long>>(emptyMap())
 
@@ -37,6 +43,11 @@ object Prefs {
         startOnBoot.value = sp.getBoolean("boot", true)
         notifCounters.value = sp.getBoolean("notif_counters", true)
         wanted.value = sp.getBoolean("wanted", false)
+        tunnelScope.value = enumOr(sp.getString("tunnel_scope", null), TunnelScope.ALL)
+        tunnelApps.value = decodeSet(sp.getString("tunnel_apps", null))
+        val cfg = sp.getString("tunnel_cfg", null)?.let { SecretStore.decrypt(it) }
+        tunnelConfig.value = cfg
+        tunnelEnabled.value = cfg != null && sp.getBoolean("tunnel_on", false)
         totalBlocked.value = sp.getLong("stats_total", 0L)
         perApp.value = decodeCounts(sp.getString("stats_app", null))
     }
@@ -72,6 +83,37 @@ object Prefs {
     fun setStartOnBoot(v: Boolean) { startOnBoot.value = v; sp.edit().putBoolean("boot", v).apply() }
     fun setNotifCounters(v: Boolean) { notifCounters.value = v; sp.edit().putBoolean("notif_counters", v).apply() }
     fun setWanted(v: Boolean) { wanted.value = v; sp.edit().putBoolean("wanted", v).apply() }
+
+    // ---------- Túnel ----------
+
+    fun setTunnelEnabled(v: Boolean) {
+        val on = v && tunnelConfig.value != null
+        tunnelEnabled.value = on
+        sp.edit().putBoolean("tunnel_on", on).apply()
+    }
+
+    fun setTunnelScope(v: TunnelScope) {
+        tunnelScope.value = v
+        sp.edit().putString("tunnel_scope", v.name).apply()
+    }
+
+    fun toggleTunnelApp(pkg: String) {
+        val s = HashSet(tunnelApps.value)
+        if (!s.add(pkg)) s.remove(pkg)
+        tunnelApps.value = s
+        sp.edit().putString("tunnel_apps", encodeSet(s)).apply()
+    }
+
+    /** Guarda a configuração do túnel cifrada pelo Keystore do Android. Null apaga. */
+    fun setTunnelConfig(text: String?) {
+        tunnelConfig.value = text
+        if (text == null) {
+            tunnelEnabled.value = false
+            sp.edit().remove("tunnel_cfg").putBoolean("tunnel_on", false).apply()
+        } else {
+            sp.edit().putString("tunnel_cfg", SecretStore.encrypt(text)).apply()
+        }
+    }
 
     // ---------- Estatísticas ----------
 
@@ -143,6 +185,24 @@ object Prefs {
             out
         } catch (e: Exception) {
             emptyMap()
+        }
+    }
+
+    private fun encodeSet(s: Set<String>): String {
+        val a = JSONArray()
+        for (x in s) a.put(x)
+        return a.toString()
+    }
+
+    private fun decodeSet(s: String?): Set<String> {
+        if (s.isNullOrBlank()) return emptySet()
+        return try {
+            val a = JSONArray(s)
+            val out = HashSet<String>()
+            for (i in 0 until a.length()) out.add(a.getString(i))
+            out
+        } catch (e: Exception) {
+            emptySet()
         }
     }
 

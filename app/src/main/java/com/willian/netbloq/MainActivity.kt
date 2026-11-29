@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.VpnLock
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -44,6 +45,7 @@ import com.willian.netbloq.ui.AppsScreen
 import com.willian.netbloq.ui.HomeScreen
 import com.willian.netbloq.ui.NetBloqTheme
 import com.willian.netbloq.ui.SettingsScreen
+import com.willian.netbloq.ui.TunnelScreen
 import com.willian.netbloq.vpn.Firewall
 import com.willian.netbloq.vpn.Status
 
@@ -132,6 +134,11 @@ private fun Root() {
                 )
                 NavigationBarItem(
                     selected = tab == 2, onClick = { tab = 2 }, colors = colors,
+                    icon = { Icon(Icons.Filled.VpnLock, contentDescription = null) },
+                    label = { Text("Túnel") }
+                )
+                NavigationBarItem(
+                    selected = tab == 3, onClick = { tab = 3 }, colors = colors,
                     icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
                     label = { Text("Ajustes") }
                 )
@@ -142,6 +149,7 @@ private fun Root() {
             when (tab) {
                 0 -> HomeScreen(onToggle = toggle, onOpenApps = { tab = 1 })
                 1 -> AppsScreen()
+                2 -> TunnelScreen()
                 else -> SettingsScreen()
             }
         }

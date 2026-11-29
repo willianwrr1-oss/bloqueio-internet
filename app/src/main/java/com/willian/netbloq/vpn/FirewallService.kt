@@ -23,6 +23,11 @@ import com.willian.netbloq.data.AppRule
 import com.willian.netbloq.data.FirewallMode
 import com.willian.netbloq.data.NetType
 import com.willian.netbloq.data.Prefs
+import com.willian.netbloq.data.TunnelScope
+import com.willian.netbloq.wg.TunnelState
+import com.willian.netbloq.wg.TunnelStatus
+import com.willian.netbloq.wg.WgConfig
+import com.willian.netbloq.wg.WgTunnel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -36,6 +41,7 @@ import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.text.NumberFormat
@@ -43,9 +49,11 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Firewall por app. Funciona como uma VPN local: só os apps bloqueados são roteados para
- * a interface virtual, e todos os pacotes que chegam nela são descartados (buraco negro).
- * Nenhum dado sai do aparelho.
+ * Firewall por app com túnel criptografado opcional.
+ *
+ * Sem túnel: só os apps bloqueados entram na VPN e tudo que chega nela é descartado.
+ * Com túnel: os apps escolhidos entram na VPN; os bloqueados são descartados e todo o resto
+ * é cifrado com WireGuard e enviado ao servidor. Se o túnel cair, nada sai sem criptografia.
  */
 class FirewallService : VpnService() {
 
@@ -61,14 +69,23 @@ class FirewallService : VpnService() {
     private val statsLock = Any()
 
     private var tun: ParcelFileDescriptor? = null
+    @Volatile
+    private var tunOut: FileOutputStream? = null
+    @Volatile
     private var currentBlocked: Set<String>? = null
+    private var currentSig: List<Any?>? = null
     private var started = false
+    private var lastNet: NetType? = null
+
+    private var wg: WgTunnel? = null
+    private var wgCfgText: String? = null
 
     private val pending = HashMap<String, Long>()
     private var pendingTotal = 0L
 
     private val uidCache = ConcurrentHashMap<Long, Int>()
     private val pkgCache = ConcurrentHashMap<Int, String>()
+    private val uidBlocked = ConcurrentHashMap<Int, Boolean>()
     @Volatile
     private var cacheStamp = 0L
 
@@ -119,7 +136,10 @@ class FirewallService : VpnService() {
 
     override fun onDestroy() {
         scope.cancel()
-        synchronized(lock) { closeTun() }
+        synchronized(lock) {
+            closeTun()
+            stopWg()
+        }
         try {
             unregisterReceiver(pkgReceiver)
         } catch (e: Exception) {
@@ -138,6 +158,10 @@ class FirewallService : VpnService() {
                 Prefs.rules.map { },
                 Prefs.mode.map { },
                 Prefs.blockSystemInAllow.map { },
+                Prefs.tunnelEnabled.map { },
+                Prefs.tunnelConfig.map { },
+                Prefs.tunnelScope.map { },
+                Prefs.tunnelApps.map { },
                 NetTracker.type.map { },
                 pkgTick.map { }
             )
@@ -163,6 +187,7 @@ class FirewallService : VpnService() {
         synchronized(lock) {
             started = false
             closeTun()
+            stopWg()
         }
         flushStats()
         Prefs.persistStats()
@@ -203,59 +228,169 @@ class FirewallService : VpnService() {
         }
     }
 
-    private fun applyConfig() {
-        synchronized(lock) {
-            if (!started) return
-            val blocked = computeBlocked()
-            if (tun != null && blocked == currentBlocked) {
-                updateNotification()
-                return
-            }
-            establishTun(blocked)
+    private fun parseCfg(text: String?): WgConfig? {
+        if (text == null) return null
+        return try {
+            WgConfig.parse(text)
+        } catch (e: Exception) {
+            TunnelStatus.message.value = e.message ?: "Configuração do túnel inválida"
+            null
         }
     }
 
-    private fun establishTun(blocked: Set<String>) {
-        val b = Builder()
-            .setSession("NetBloq")
-            .setMtu(1500)
-            .addAddress("10.111.222.1", 32)
-            .addAddress("fd00:111:222::1", 128)
-            // Rotas para IPv4 e IPv6: sem a rota IPv6 o app bloqueado escaparia por ela.
-            .addRoute("0.0.0.0", 0)
-            .addRoute("::", 0)
-            .setBlocking(true)
-        var added = 0
-        for (p in blocked) {
-            try {
-                b.addAllowedApplication(p)
-                added++
-            } catch (e: Exception) {
-                // App desinstalado: ignora.
+    private fun applyConfig() {
+        synchronized(lock) {
+            if (!started) return
+            val net = NetTracker.type.value
+            val blocked = computeBlocked()
+            val cfgText = if (Prefs.tunnelEnabled.value) Prefs.tunnelConfig.value else null
+            val cfg = parseCfg(cfgText)
+
+            if (lastNet != null && lastNet != net) wg?.onNetworkChanged()
+            lastNet = net
+
+            val sig = listOf<Any?>(
+                blocked,
+                if (cfg != null) cfgText else null,
+                Prefs.tunnelScope.value,
+                Prefs.tunnelApps.value
+            )
+            if (tun != null && sig == currentSig) {
+                updateNotification()
+                return
+            }
+
+            if (cfg == null) {
+                stopWg()
+            } else if (wg == null || wgCfgText != cfgText) {
+                stopWg()
+                startWg(cfg, cfgText)
+            }
+            establishTun(blocked, cfg, sig)
+        }
+    }
+
+    private fun startWg(cfg: WgConfig, text: String?) {
+        val t = WgTunnel(
+            cfg,
+            { s -> protect(s) },
+            { b, off, len ->
+                try {
+                    tunOut?.write(b, off, len)
+                } catch (e: Exception) {
+                    // Interface fechada durante a troca: descarta.
+                }
+            }
+        )
+        wg = t
+        wgCfgText = text
+        t.start()
+    }
+
+    private fun stopWg() {
+        wg?.stop()
+        wg = null
+        wgCfgText = null
+    }
+
+    private fun establishTun(blocked: Set<String>, cfg: WgConfig?, sig: List<Any?>) {
+        val b = Builder().setSession("NetBloq").setBlocking(true)
+
+        if (cfg == null) {
+            // Modo só bloqueio: roteia para a VPN apenas os apps bloqueados.
+            b.setMtu(1500)
+                .addAddress("10.111.222.1", 32)
+                .addAddress("fd00:111:222::1", 128)
+                // Rotas para IPv4 e IPv6: sem a rota IPv6 o app bloqueado escaparia por ela.
+                .addRoute("0.0.0.0", 0)
+                .addRoute("::", 0)
+            var added = 0
+            for (p in blocked) {
+                try {
+                    b.addAllowedApplication(p)
+                    added++
+                } catch (e: Exception) {
+                    // App desinstalado: ignora.
+                }
+            }
+            // Sem nenhum app permitido, o Android roteia TODOS os apps pela VPN.
+            // Para evitar isso, a lista nunca fica vazia: entra o próprio NetBloq.
+            if (added == 0) {
+                try {
+                    b.addAllowedApplication(packageName)
+                } catch (e: Exception) {
+                }
+            }
+        } else {
+            // Modo túnel: a interface leva o endereço e as rotas do servidor WireGuard.
+            b.setMtu(cfg.mtu ?: 1280)
+            for (a in cfg.addresses) {
+                try {
+                    b.addAddress(a.address, a.prefix)
+                } catch (e: Exception) {
+                }
+            }
+            val hasV6 = cfg.addresses.any { it.isV6 }
+            for (r in cfg.allowedIps) {
+                if (r.isV6 && !hasV6) continue
+                try {
+                    b.addRoute(r.address, r.prefix)
+                } catch (e: Exception) {
+                }
+            }
+            // O DNS precisa passar pelo túnel, senão as consultas vazam.
+            val dns = if (cfg.dns.isEmpty()) listOf("1.1.1.1", "1.0.0.1") else cfg.dns
+            for (d in dns) {
+                try {
+                    b.addDnsServer(d)
+                } catch (e: Exception) {
+                }
+            }
+            if (Prefs.tunnelScope.value == TunnelScope.ALL) {
+                try {
+                    b.addDisallowedApplication(packageName)
+                } catch (e: Exception) {
+                }
+            } else {
+                // Só os escolhidos + os bloqueados (que precisam estar dentro para serem descartados).
+                val inside = HashSet<String>(Prefs.tunnelApps.value)
+                inside.addAll(blocked)
+                var added = 0
+                for (p in inside) {
+                    try {
+                        b.addAllowedApplication(p)
+                        added++
+                    } catch (e: Exception) {
+                    }
+                }
+                if (added == 0) {
+                    try {
+                        b.addAllowedApplication(packageName)
+                    } catch (e: Exception) {
+                    }
+                }
             }
         }
-        // Sem nenhum app permitido, o Android roteia TODOS os apps pela VPN.
-        // Para evitar isso, a lista nunca fica vazia: entra o próprio NetBloq, que não usa rede.
-        if (added == 0) {
-            try {
-                b.addAllowedApplication(packageName)
-            } catch (e: Exception) {
-            }
-        }
+
         val fresh = try {
             b.establish()
         } catch (e: Exception) {
+            TunnelStatus.message.value = "Falha ao criar a interface: ${e.message ?: "erro desconhecido"}"
             null
         }
         if (fresh == null) {
-            // Permissão de VPN revogada.
+            // Permissão de VPN revogada ou configuração impossível.
             stopFirewall()
             return
         }
         val old = tun
+        tunOut = null
         tun = fresh
+        tunOut = FileOutputStream(fresh.fileDescriptor)
         currentBlocked = blocked
-        startReader(fresh)
+        currentSig = sig
+        uidBlocked.clear()
+        startReader(fresh, wg)
         try {
             old?.close()
         } catch (e: Exception) {
@@ -264,17 +399,19 @@ class FirewallService : VpnService() {
     }
 
     private fun closeTun() {
+        tunOut = null
         try {
             tun?.close()
         } catch (e: Exception) {
         }
         tun = null
         currentBlocked = null
+        currentSig = null
     }
 
     // ---------------------------------------------------------------- pacotes
 
-    private fun startReader(pfd: ParcelFileDescriptor) {
+    private fun startReader(pfd: ParcelFileDescriptor, w: WgTunnel?) {
         val t = Thread({
             val input = FileInputStream(pfd.fileDescriptor)
             val buf = ByteArray(32768)
@@ -282,7 +419,9 @@ class FirewallService : VpnService() {
                 while (true) {
                     val n = input.read(buf)
                     if (n < 0) break
-                    if (n > 0) onPacket(buf, n)
+                    if (n > 0) {
+                        if (w == null) countDrop(ownerUid(buf, n)) else onTunnelPacket(w, buf, n)
+                    }
                 }
             } catch (e: Exception) {
                 // Interface fechada: fim da leitura.
@@ -292,23 +431,57 @@ class FirewallService : VpnService() {
         t.start()
     }
 
-    private fun onPacket(buf: ByteArray, n: Int) {
-        val now = SystemClock.elapsedRealtime()
-        if (now - cacheStamp > 10_000 || uidCache.size > 2000) {
-            uidCache.clear()
-            cacheStamp = now
+    /** Com túnel: descarta o que é de app bloqueado e envia o resto cifrado. */
+    private fun onTunnelPacket(w: WgTunnel, buf: ByteArray, n: Int) {
+        val blocked = currentBlocked
+        if (blocked != null && blocked.isNotEmpty()) {
+            val uid = ownerUid(buf, n)
+            if (uid >= 0 && isUidBlocked(uid, blocked)) {
+                countDrop(uid)
+                return
+            }
         }
-        val pkg = ownerPackage(buf, n)
+        w.sendPacket(buf, n)
+    }
+
+    private fun isUidBlocked(uid: Int, blocked: Set<String>): Boolean {
+        val cached = uidBlocked[uid]
+        if (cached != null) return cached
+        val pkgs = packageManager.getPackagesForUid(uid)
+        val result = pkgs != null && pkgs.any { it in blocked }
+        uidBlocked[uid] = result
+        return result
+    }
+
+    private fun countDrop(uid: Int) {
+        val pkg = if (uid >= 0) pkgOfUid(uid) else null
         synchronized(statsLock) {
             pendingTotal++
             if (pkg != null) pending[pkg] = (pending[pkg] ?: 0L) + 1L
         }
     }
 
+    private fun pkgOfUid(uid: Int): String? {
+        val cached = pkgCache[uid]
+        if (cached != null) return cached.ifEmpty { null }
+        val name = try {
+            packageManager.getPackagesForUid(uid)?.firstOrNull() ?: ""
+        } catch (e: Exception) {
+            ""
+        }
+        pkgCache[uid] = name
+        return name.ifEmpty { null }
+    }
+
     /** Descobre qual app gerou o pacote (Android 10+, permitido ao app dono da VPN). */
-    private fun ownerPackage(buf: ByteArray, n: Int): String? {
+    private fun ownerUid(buf: ByteArray, n: Int): Int {
+        val now = SystemClock.elapsedRealtime()
+        if (now - cacheStamp > 10_000 || uidCache.size > 2000) {
+            uidCache.clear()
+            cacheStamp = now
+        }
         try {
-            if (n < 20) return null
+            if (n < 20) return -1
             val version = (buf[0].toInt() shr 4) and 0xF
             val proto: Int
             val hdr: Int
@@ -320,36 +493,30 @@ class FirewallService : VpnService() {
                 src = buf.copyOfRange(12, 16)
                 dst = buf.copyOfRange(16, 20)
             } else if (version == 6) {
-                if (n < 40) return null
+                if (n < 40) return -1
                 hdr = 40
                 proto = buf[6].toInt() and 0xFF
                 src = buf.copyOfRange(8, 24)
                 dst = buf.copyOfRange(24, 40)
             } else {
-                return null
+                return -1
             }
-            if (proto != 6 && proto != 17) return null
-            if (n < hdr + 4) return null
+            if (proto != 6 && proto != 17) return -1
+            if (n < hdr + 4) return -1
             val sp = ((buf[hdr].toInt() and 0xFF) shl 8) or (buf[hdr + 1].toInt() and 0xFF)
             val dp = ((buf[hdr + 2].toInt() and 0xFF) shl 8) or (buf[hdr + 3].toInt() and 0xFF)
             val key = (proto.toLong() shl 32) or sp.toLong()
-            val uid = uidCache[key] ?: run {
-                val u = cm.getConnectionOwnerUid(
-                    proto,
-                    InetSocketAddress(InetAddress.getByAddress(src), sp),
-                    InetSocketAddress(InetAddress.getByAddress(dst), dp)
-                )
-                uidCache[key] = u
-                u
-            }
-            if (uid < 0) return null
-            val cached = pkgCache[uid]
-            if (cached != null) return cached.ifEmpty { null }
-            val name = packageManager.getPackagesForUid(uid)?.firstOrNull() ?: ""
-            pkgCache[uid] = name
-            return name.ifEmpty { null }
+            val cached = uidCache[key]
+            if (cached != null) return cached
+            val uid = cm.getConnectionOwnerUid(
+                proto,
+                InetSocketAddress(InetAddress.getByAddress(src), sp),
+                InetSocketAddress(InetAddress.getByAddress(dst), dp)
+            )
+            uidCache[key] = uid
+            return uid
         } catch (e: Exception) {
-            return null
+            return -1
         }
     }
 
@@ -379,6 +546,13 @@ class FirewallService : VpnService() {
         val net = NetTracker.label(NetTracker.type.value)
         val nf = NumberFormat.getInstance(Locale("pt", "BR"))
         var text = if (count == 1) "1 app sem internet · $net" else "$count apps sem internet · $net"
+        if (wg != null) {
+            text += when (TunnelStatus.state.value) {
+                TunnelState.UP -> " · túnel cifrado ativo"
+                TunnelState.CONNECTING -> " · conectando o túnel"
+                TunnelState.OFF -> ""
+            }
+        }
         if (Prefs.notifCounters.value) {
             text += " · ${nf.format(Prefs.totalBlocked.value)} tentativas barradas"
         }
