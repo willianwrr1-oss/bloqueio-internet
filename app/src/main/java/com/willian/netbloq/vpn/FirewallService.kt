@@ -207,7 +207,10 @@ class FirewallService : VpnService() {
         NetType.NONE -> r.wifi || r.mobile
     }
 
-    private fun computeBlocked(): Set<String> {
+    /** O próprio NetBloq nunca entra na lista: precisa de internet para buscar atualização. */
+    private fun computeBlocked(): Set<String> = computeBlockedRaw() - packageName
+
+    private fun computeBlockedRaw(): Set<String> {
         val net = NetTracker.type.value
         val rules = Prefs.rules.value
         return when (Prefs.mode.value) {

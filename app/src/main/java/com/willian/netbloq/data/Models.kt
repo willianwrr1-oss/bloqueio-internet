@@ -13,6 +13,9 @@ enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
 enum class NetType { WIFI, MOBILE, NONE }
 
+/** Quando o app procura versão nova no GitHub. */
+enum class UpdateFreq { MANUAL, OPEN, DAILY, WEEKLY }
+
 /** Quais apps passam pelo túnel criptografado. */
 enum class TunnelScope { ALL, SELECTED }
 

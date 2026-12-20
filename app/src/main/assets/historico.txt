@@ -1,0 +1,11 @@
+## 1.2.0
+- Nova função Update (Ajustes > Update): consulta as Releases do GitHub, mostra as novidades e atualiza o app por cima, sem perder os ajustes.
+- Busca automática opcional: só quando você pedir, ao abrir o app, uma vez por dia ou uma vez por semana, no horário escolhido.
+- Você pode ignorar uma versão (o selo some) e voltar a ser avisado depois.
+- O NetBloq deixou de se bloquear sozinho no modo "Liberar só marcados", para conseguir buscar atualização com o bloqueio ligado.
+## 1.1.1
+- Botão Testar túnel na aba Túnel: consulta DNS pelo túnel e mostra o IP de saída.
+## 1.1.0
+- Túnel criptografado WireGuard com escolha de quais apps passam por ele, junto com o bloqueio.
+## 1.0.0
+- Bloqueio de internet por app, por rede (Wi-Fi e dados), com tema claro e noturno.

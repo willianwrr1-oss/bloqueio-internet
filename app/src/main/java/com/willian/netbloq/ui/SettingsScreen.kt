@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -33,6 +34,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,9 +45,20 @@ import com.willian.netbloq.BuildConfig
 import com.willian.netbloq.data.Prefs
 import com.willian.netbloq.data.ThemeMode
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen() {
+    var showUpdate by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = showUpdate) { showUpdate = false }
+    if (showUpdate) {
+        UpdateScreen(onBack = { showUpdate = false })
+    } else {
+        SettingsContent(onOpenUpdate = { showUpdate = true })
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SettingsContent(onOpenUpdate: () -> Unit) {
     val ctx = LocalContext.current
     val theme by Prefs.theme.collectAsState()
     val dynamic by Prefs.dynamicColor.collectAsState()
@@ -98,6 +111,8 @@ fun SettingsScreen() {
             fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(start = 4.dp, top = 4.dp)
         )
+
+        UpdateEntryRow(onClick = onOpenUpdate)
 
         SectionTitle("Aparência")
         Panel {
@@ -206,8 +221,8 @@ fun SettingsScreen() {
             Spacer(Modifier.height(8.dp))
             Text(
                 "O bloqueio acontece só no aparelho, por uma VPN local: quando um app bloqueado tenta se conectar, o pacote é descartado. " +
-                    "A permissão de internet existe apenas para o túnel opcional: com ele desligado, nada sai do celular. " +
-                    "Com ele ligado, o único destino é o servidor WireGuard que você configurou, e tudo vai cifrado.",
+                    "A permissão de internet é usada só para o túnel opcional e para consultar e baixar novas versões nas Releases do GitHub. " +
+                    "Nenhuma lista, configuração ou dado de uso é enviado. Com o túnel ligado, o destino do tráfego é o servidor WireGuard que você configurou, e tudo vai cifrado.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

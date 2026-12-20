@@ -12,6 +12,17 @@ val buildDate: String = SimpleDateFormat("dd/MM/yyyy HH:mm").apply {
     timeZone = TimeZone.getTimeZone("America/Sao_Paulo")
 }.format(Date())
 
+// Fonte única da versão: o primeiro "## x.y.z" do histórico de versões do app.
+val versaoDoHistorico: String = file("src/main/assets/historico.txt")
+    .readLines()
+    .firstOrNull { it.startsWith("## ") }
+    ?.removePrefix("## ")?.trim()
+    ?: "1.0.0"
+
+// versionCode sempre cresce: minutos desde 1970 (o workflow define VERSION_CODE; local usa o relógio).
+val codigoDaVersao: Int =
+    (System.getenv("VERSION_CODE")?.toLongOrNull() ?: (System.currentTimeMillis() / 60000L)).toInt()
+
 android {
     namespace = "com.willian.netbloq"
     compileSdk = 34
@@ -20,8 +31,8 @@ android {
         applicationId = "com.willian.netbloq"
         minSdk = 29
         targetSdk = 34
-        versionCode = maxOf(1, (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt())
-        versionName = "1.1.1"
+        versionCode = codigoDaVersao
+        versionName = versaoDoHistorico
         buildConfigField("String", "BUILD_DATE", "\"$buildDate\"")
     }
 

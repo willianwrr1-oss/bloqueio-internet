@@ -28,6 +28,14 @@ object Prefs {
     val tunnelScope = MutableStateFlow(TunnelScope.ALL)
     val tunnelApps = MutableStateFlow<Set<String>>(emptySet())
 
+    // Atualização pelo GitHub Releases
+    val updateFreq = MutableStateFlow(UpdateFreq.OPEN)
+    val updateHour = MutableStateFlow(9)
+    val updateMinute = MutableStateFlow(0)
+    val updateLastCheck = MutableStateFlow(0L)
+    val updateIgnored = MutableStateFlow(0L)
+    val updateInfoJson = MutableStateFlow<String?>(null)
+
     val totalBlocked = MutableStateFlow(0L)
     val perApp = MutableStateFlow<Map<String, Long>>(emptyMap())
 
@@ -48,6 +56,12 @@ object Prefs {
         val cfg = sp.getString("tunnel_cfg", null)?.let { SecretStore.decrypt(it) }
         tunnelConfig.value = cfg
         tunnelEnabled.value = cfg != null && sp.getBoolean("tunnel_on", false)
+        updateFreq.value = enumOr(sp.getString("upd_freq", null), UpdateFreq.OPEN)
+        updateHour.value = sp.getInt("upd_hour", 9)
+        updateMinute.value = sp.getInt("upd_min", 0)
+        updateLastCheck.value = sp.getLong("upd_last", 0L)
+        updateIgnored.value = sp.getLong("upd_ignored", 0L)
+        updateInfoJson.value = sp.getString("upd_info", null)
         totalBlocked.value = sp.getLong("stats_total", 0L)
         perApp.value = decodeCounts(sp.getString("stats_app", null))
     }
@@ -83,6 +97,21 @@ object Prefs {
     fun setStartOnBoot(v: Boolean) { startOnBoot.value = v; sp.edit().putBoolean("boot", v).apply() }
     fun setNotifCounters(v: Boolean) { notifCounters.value = v; sp.edit().putBoolean("notif_counters", v).apply() }
     fun setWanted(v: Boolean) { wanted.value = v; sp.edit().putBoolean("wanted", v).apply() }
+
+    // ---------- Atualização ----------
+
+    fun setUpdateFreq(v: UpdateFreq) { updateFreq.value = v; sp.edit().putString("upd_freq", v.name).apply() }
+    fun setUpdateTime(h: Int, m: Int) {
+        updateHour.value = h
+        updateMinute.value = m
+        sp.edit().putInt("upd_hour", h).putInt("upd_min", m).apply()
+    }
+    fun setUpdateLastCheck(t: Long) { updateLastCheck.value = t; sp.edit().putLong("upd_last", t).apply() }
+    fun setUpdateIgnored(code: Long) { updateIgnored.value = code; sp.edit().putLong("upd_ignored", code).apply() }
+    fun setUpdateInfoJson(j: String?) {
+        updateInfoJson.value = j
+        sp.edit().putString("upd_info", j).apply()
+    }
 
     // ---------- Túnel ----------
 

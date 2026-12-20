@@ -15,7 +15,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Security
@@ -46,6 +49,8 @@ import com.willian.netbloq.ui.HomeScreen
 import com.willian.netbloq.ui.NetBloqTheme
 import com.willian.netbloq.ui.SettingsScreen
 import com.willian.netbloq.ui.TunnelScreen
+import com.willian.netbloq.ui.UpdateBadge
+import com.willian.netbloq.update.Updater
 import com.willian.netbloq.vpn.Firewall
 import com.willian.netbloq.vpn.Status
 
@@ -53,6 +58,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent { NetBloqApp(this) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Busca programada: roda só quando o app está aberto ou volta ao primeiro plano.
+        Updater.autoCheck()
     }
 }
 
@@ -87,6 +98,7 @@ private fun NetBloqApp(activity: ComponentActivity) {
 private fun Root() {
     val ctx = LocalContext.current
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    val updateBadge by Updater.showBadge.collectAsState(false)
 
     val notifPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -139,7 +151,19 @@ private fun Root() {
                 )
                 NavigationBarItem(
                     selected = tab == 3, onClick = { tab = 3 }, colors = colors,
-                    icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+                    icon = {
+                        Box {
+                            Icon(Icons.Filled.Settings, contentDescription = null)
+                            if (updateBadge) {
+                                UpdateBadge(
+                                    Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 10.dp, y = (-10).dp),
+                                    size = 12.dp
+                                )
+                            }
+                        }
+                    },
                     label = { Text("Ajustes") }
                 )
             }
