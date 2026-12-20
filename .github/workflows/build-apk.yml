@@ -5,6 +5,10 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+# Necessário para publicar a Release com o APK.
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -18,17 +22,87 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # Guarda os downloads do Gradle para o build seguir mesmo se o Maven Central responder 429.
+      - name: Guardar o cache do Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'gradle.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
       - name: Instalar Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+          cache-disabled: true
+
+      # A versão vem de uma única fonte: o primeiro "## x.y.z" de app/src/main/assets/historico.txt.
+      # O versionCode é o número de minutos desde 1970, então sempre cresce a cada build.
+      - name: Definir a versão
+        id: ver
+        run: |
+          NOME=$(grep -m1 '^## ' app/src/main/assets/historico.txt | sed 's/^## *//' | tr -d '\r' | xargs)
+          if [ -z "$NOME" ]; then
+            echo "Não achei a versão em app/src/main/assets/historico.txt"
+            exit 1
+          fi
+          CODIGO=$(( $(date +%s) / 60 ))
+          echo "VERSION_CODE=$CODIGO" >> "$GITHUB_ENV"
+          echo "nome=$NOME" >> "$GITHUB_OUTPUT"
+          echo "codigo=$CODIGO" >> "$GITHUB_OUTPUT"
+          # Notas da Release: só os itens da versão mais recente.
+          awk '/^## /{n++; next} n==1{print}' app/src/main/assets/historico.txt | sed '/./,$!d' > notas.md
+          printf '\nversionCode: %s\n' "$CODIGO" >> notas.md
+          echo "Versão $NOME, versionCode $CODIGO"
 
       - name: Compilar o APK
-        run: gradle assembleRelease --no-daemon --stacktrace
+        run: |
+          for tentativa in 1 2 3 4; do
+            if gradle assembleRelease --no-daemon --stacktrace; then
+              exit 0
+            fi
+            echo "Falhou (tentativa $tentativa de 4). Esperando para tentar de novo..."
+            sleep $((tentativa * 30))
+          done
+          exit 1
+
+      - name: Preparar o APK com nome fixo
+        run: |
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
+          cp "$APK" NetBloqPro.apk
+          ls -l NetBloqPro.apk
+
+      - name: Mostrar a assinatura no resumo
+        continue-on-error: true
+        run: |
+          FERRAMENTA="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)/apksigner"
+          {
+            echo "### Assinatura do APK"
+            echo
+            echo "Versão ${{ steps.ver.outputs.nome }} (versionCode ${{ steps.ver.outputs.codigo }})"
+            echo
+            echo '```'
+            "$FERRAMENTA" verify --print-certs NetBloqPro.apk | grep -i 'SHA-256'
+            echo '```'
+            echo
+            echo "Compare este SHA-256 com o de um build que já instalou por cima. A chave nunca pode mudar."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Guardar o APK
         uses: actions/upload-artifact@v4
         with:
           name: NetBloq-apk
-          path: app/build/outputs/apk/release/*.apk
+          path: NetBloqPro.apk
           if-no-files-found: error
+
+      - name: Publicar a Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.nome }}-${{ steps.ver.outputs.codigo }}
+          name: NetBloq Pro ${{ steps.ver.outputs.nome }}
+          body_path: notas.md
+          files: NetBloqPro.apk
+          fail_on_unmatched_files: true
