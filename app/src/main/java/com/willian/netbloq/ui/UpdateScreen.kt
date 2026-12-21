@@ -298,8 +298,9 @@ fun UpdateScreen(onBack: () -> Unit) {
                         LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
                     Spacer(Modifier.height(6.dp))
+                    val pct = if (total > 0L) " (${(done * 100L / total).coerceIn(0L, 100L)}%)" else ""
                     Text(
-                        "Baixando… ${Updater.fmtSize(done)}" + if (total > 0L) " de ${Updater.fmtSize(total)}" else "",
+                        "Baixando… ${Updater.fmtSize(done)}" + (if (total > 0L) " de ${Updater.fmtSize(total)}" else "") + pct,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -380,7 +381,8 @@ fun UpdateScreen(onBack: () -> Unit) {
             Spacer(Modifier.height(4.dp))
             Text(
                 "A atualização entra por cima do app instalado e mantém seus dados, porque todas as versões usam a mesma chave de assinatura. " +
-                    "O Android sempre pede a confirmação final da instalação. " +
+                    "O Android sempre pede a confirmação final da instalação, e o arquivo baixado é apagado na abertura seguinte do app. " +
+                    "Versões instaladas antes da 1.2.0 não têm o download dentro do app: instale a 1.2.0 ou mais nova manualmente uma vez. " +
                     "Na Pasta Segura o NetBloq é uma cópia separada: atualize lá também.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant

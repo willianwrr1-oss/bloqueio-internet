@@ -68,6 +68,7 @@ Se o Actions ficar vermelho, copie as linhas que começam com `e: ` ou `What wen
 - **versionCode:** minutos desde 1970, calculado no workflow. Sempre cresce; nunca volte a usar o número da execução.
 - **Assinatura:** o resumo de cada execução mostra o SHA-256 da assinatura. Ele tem de ser igual em todos os builds.
 - A **primeira instalação com a função Update precisa ser manual** (APK baixado pelo navegador). Dali em diante, *Ajustes > Update > Atualizar agora*.
+- O APK baixado fica em `cache/update/` e é apagado toda vez que o app abre (o Android não deixa apagar durante a instalação).
 - Na Pasta Segura o NetBloq é uma cópia separada: atualize lá também.
 - Se aparecer "app não instalado": assinatura diferente da instalada ou `versionCode` menor ou igual.
 

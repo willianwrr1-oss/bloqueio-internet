@@ -10,6 +10,6 @@ class App : Application() {
         super.onCreate()
         Prefs.init(this)
         NetTracker.start(this)
-        Updater.restore(this)
+        Updater.restore()
     }
 }

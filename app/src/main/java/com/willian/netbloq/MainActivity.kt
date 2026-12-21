@@ -57,6 +57,8 @@ import com.willian.netbloq.vpn.Status
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Apaga o APK que sobrou de uma atualização anterior (instalada ou desistida).
+        Updater.cleanup(this)
         setContent { NetBloqApp(this) }
     }
 

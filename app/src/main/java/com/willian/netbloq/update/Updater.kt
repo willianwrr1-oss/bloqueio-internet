@@ -84,16 +84,23 @@ object Updater {
 
     fun hasNew(i: UpdateInfo?): Boolean = i != null && i.versionCode > installedCode()
 
-    /** Recupera o último resultado guardado e limpa APK velho do cache. */
-    fun restore(ctx: Context) {
+    /** Recupera o último resultado guardado. */
+    fun restore() {
         val j = Prefs.updateInfoJson.value
         if (j != null) info.value = decode(j)
-        val found = info.value?.versionCode ?: 0L
-        if (found <= installedCode()) {
-            try {
-                File(ctx.cacheDir, "update").deleteRecursively()
-            } catch (e: Exception) {
-            }
+    }
+
+    /**
+     * Apaga o APK baixado (cache/update). Chamado toda vez que o app abre: o Android não deixa
+     * apagar durante a instalação, então a limpeza acontece na abertura seguinte, valendo tanto
+     * para instalação concluída quanto para desistência. Não apaga com download em andamento
+     * nem enquanto o botão "Instalar" ainda está à espera do toque.
+     */
+    fun cleanup(ctx: Context) {
+        if (downloading.value || readyToInstall.value) return
+        try {
+            File(ctx.cacheDir, "update").deleteRecursively()
+        } catch (e: Exception) {
         }
     }
 
@@ -235,10 +242,11 @@ object Updater {
             return
         }
 
+        // Impede dois downloads ao mesmo tempo.
+        if (!downloading.compareAndSet(false, true)) return
         notice.value = null
         downloadError.value = null
         readyToInstall.value = false
-        downloading.value = true
         progress.value = 0L to found.size
         scope.launch {
             try {
@@ -248,6 +256,13 @@ object Updater {
                 readyToInstall.value = true
                 withContext(Dispatchers.Main) { openInstaller(app) }
             } catch (e: Exception) {
+                // Arquivo recusado ou incompleto: não deixa lixo no cache.
+                try {
+                    File(app.cacheDir, "update").deleteRecursively()
+                } catch (x: Exception) {
+                }
+                downloaded = null
+                readyToInstall.value = false
                 downloadError.value = humanize(e)
             } finally {
                 downloading.value = false
@@ -297,7 +312,7 @@ object Updater {
                         output.write(buf, 0, n)
                         done += n
                         val now = System.currentTimeMillis()
-                        if (now - lastEmit >= 120L) {
+                        if (now - lastEmit >= 250L) {
                             lastEmit = now
                             progress.value = done to total
                         }

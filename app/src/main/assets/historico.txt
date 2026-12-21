@@ -1,3 +1,7 @@
+## 1.2.1
+- Update: a barra de progresso mostra também a porcentagem e o progresso é atualizado a cada 250 ms.
+- Update: o APK baixado é apagado toda vez que o app abre (instalação concluída ou desistida) e na hora, se for recusado na conferência.
+- Update: dois downloads ao mesmo tempo ficam impedidos.
 ## 1.2.0
 - Nova função Update (Ajustes > Update): consulta as Releases do GitHub, mostra as novidades e atualiza o app por cima, sem perder os ajustes.
 - Busca automática opcional: só quando você pedir, ao abrir o app, uma vez por dia ou uma vez por semana, no horário escolhido.
